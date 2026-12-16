@@ -6,9 +6,9 @@ os.environ.update(MONGODB_URI="mongomock://", DEV_MODE="1", ADMIN_IDS="1", APP_T
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 
 from fastapi.testclient import TestClient
-from _lib import auth, jobs, routes, telegram
+from _lib import auth, config, jobs, routes, telegram
 from _lib.db import db
-from _lib.leaderboard import now
+from _lib.leaderboard import day_key, now
 from _lib.routes import app
 from _lib.winner_card import build_card
 
@@ -65,6 +65,122 @@ def test_flow():
     a = c.get("/api/admin/analytics", headers=H(1)).json()
     assert a["players_today"] == 3 and a["quizzes_live"] == 2
     assert c.get("/api/admin/analytics", headers=H(2)).status_code == 403
+
+
+def test_global_quiz_notifies_players_and_keeps_standings_separate(monkeypatch, request):
+    d = db()
+    recipient_ids = [90501, 90502]
+    request.addfinalizer(lambda: d.users.delete_many({"_id": {"$in": recipient_ids}}))
+    request.addfinalizer(lambda: d.quizzes.delete_many({"title": "Global test quiz"}))
+    request.addfinalizer(lambda: d.attempts.delete_many({"quiz_id": {"$in": d.quizzes.distinct("_id", {"title": "Global test quiz"})}}))
+    d.users.insert_many([{"_id": uid, "name": f"Player {uid}"} for uid in recipient_ids])
+    monkeypatch.setenv("MINI_APP_LINK", "https://t.me/footyquizbot/play")
+    sent = []
+
+    def send_quiz(caption, button_text, url, image_url=None, chat_id=None, prefer_direct_image=False):
+        sent.append(chat_id)
+        assert prefer_direct_image is True
+        if chat_id == str(recipient_ids[1]):
+            raise RuntimeError("bot was blocked")
+        return {"message_id": 321}
+
+    monkeypatch.setattr(telegram, "send_quiz_notification", send_quiz)
+    response = c.post(
+        "/api/admin/quizzes",
+        json={"title": "Global test quiz", "questions": [QUIZ["questions"][0]]},
+        headers=H(1),
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "live"
+    assert result["notified"] is True
+    assert result["attempted"] == d.users.count_documents({})
+    assert result["failed"] == 1
+    assert str(recipient_ids[0]) in sent and str(recipient_ids[1]) in sent
+
+    quiz_id = result["id"]
+    first_result = play(recipient_ids[0], quiz_id, ["1"]).json()
+    assert first_result["points"] == 10
+    play(recipient_ids[1], quiz_id, ["0"])
+    day = day_key(now())
+    d.attempts.insert_one({
+        "_id": "global-scope-channel-attempt",
+        "quiz_id": "unrelated-channel-quiz",
+        "user_id": 90503,
+        "user": {"id": 90503, "name": "Channel player"},
+        "started_at": now(),
+        "submitted_at": now(),
+        "day_key": day,
+        "channel_id": "-10090503",
+        "points": 1000,
+        "time_ms": 1000,
+        "results": [],
+    })
+    request.addfinalizer(lambda: d.attempts.delete_one({"_id": "global-scope-channel-attempt"}))
+
+    board = c.get("/api/global/leaderboard", headers=H(recipient_ids[0]))
+    assert board.status_code == 200
+    rows = {row["user_id"]: row for row in board.json()["rows"]}
+    assert set(recipient_ids).issubset(rows)
+    assert 90503 not in rows
+    assert rows[recipient_ids[0]]["points"] == 10
+    assert rows[recipient_ids[0]]["rank"] == first_result["rank"]
+    assert any(quiz["id"] == quiz_id for quiz in c.get("/api/admin/quizzes", headers=H(1)).json())
+
+
+def test_global_winner_announcement_only_uses_global_standings(monkeypatch, request):
+    d = db()
+    key = (now().astimezone(config.app_tz()).date() - timedelta(days=1)).isoformat()
+    user_ids = [90601, 90602]
+    request.addfinalizer(lambda: d.users.delete_many({"_id": {"$in": user_ids}}))
+    request.addfinalizer(lambda: d.attempts.delete_many({"_id": {"$in": ["global-winner", "channel-winner"]}}))
+    request.addfinalizer(lambda: d.winners.delete_one({"_id": key}))
+    d.users.insert_many([{"_id": uid, "name": f"Player {uid}"} for uid in user_ids])
+    common = {
+        "started_at": now(),
+        "submitted_at": now(),
+        "day_key": key,
+        "time_ms": 1000,
+        "results": [],
+    }
+    d.attempts.insert_many([
+        {
+            **common,
+            "_id": "global-winner",
+            "quiz_id": "global-old-quiz",
+            "user_id": user_ids[0],
+            "user": {"id": user_ids[0], "name": "Global champion"},
+            "points": 90,
+        },
+        {
+            **common,
+            "_id": "channel-winner",
+            "quiz_id": "channel-old-quiz",
+            "user_id": user_ids[1],
+            "user": {"id": user_ids[1], "name": "Channel champion"},
+            "channel_id": "-10090602",
+            "points": 900,
+        },
+    ])
+    monkeypatch.setenv("MINI_APP_LINK", "https://t.me/footyquizbot/play")
+    monkeypatch.setattr(telegram, "profile_photo", lambda user_id, url: None)
+    sent = []
+    monkeypatch.setattr(
+        telegram,
+        "send_photo",
+        lambda png, caption, button_text, url, parse_mode="HTML", chat_id=None: sent.append(chat_id),
+    )
+
+    preview = c.get(f"/api/admin/winner-card?day={key}", headers=H(1))
+    assert preview.status_code == 200
+    assert preview.json()["winner"]["name"] == "Global champion"
+    result = c.post("/api/admin/winner-card/post", json={"day": key}, headers=H(1))
+    assert result.status_code == 200, result.text
+    assert result.json()["sent"] == result.json()["attempted"]
+    assert {str(uid) for uid in user_ids}.issubset(set(sent))
+    refreshed = c.get(f"/api/admin/winner-card?day={key}", headers=H(1)).json()
+    assert refreshed["delivery"]["sent"] == result.json()["sent"]
+    assert refreshed["delivery"]["failed"] == 0
 
 
 def test_booster_doubles_score():
@@ -174,6 +290,26 @@ def test_broadcast_rejects_invalid_links_and_photo_caption_length():
     assert c.post("/api/admin/broadcast", json={**base, "button_url": "https://example.com"}, headers=H(1)).status_code == 422
     assert c.post("/api/admin/broadcast", json={**base, "image_url": "javascript:alert(1)"}, headers=H(1)).status_code == 422
     assert c.post("/api/admin/broadcast", json={**base, "text": "x" * 1025, "image_url": "https://example.com/image.jpg"}, headers=H(1)).status_code == 422
+
+
+def test_direct_quiz_notification_skips_repeated_image_download(monkeypatch):
+    calls = []
+    monkeypatch.setattr(telegram, "fetch_image_bytes", lambda image_url: calls.append("download"))
+    monkeypatch.setattr(
+        telegram,
+        "send_photo_url",
+        lambda image_url, caption, button_text, url, parse_mode="HTML", chat_id=None: calls.append(chat_id) or {"message_id": 1},
+    )
+    result = telegram.send_quiz_notification(
+        "Global quiz",
+        "Play now",
+        "https://t.me/footyquizbot/play?startapp=quiz",
+        image_url="https://example.com/quiz.jpg",
+        chat_id="9001",
+        prefer_direct_image=True,
+    )
+    assert result["message_id"] == 1
+    assert calls == ["9001"]
 
 
 def test_import_library_quiz_posts_as_channel_quiz_and_scores_on_channel_leaderboard(monkeypatch, request):
@@ -431,21 +567,25 @@ def test_connecting_the_legacy_channel_migrates_existing_daily_records(monkeypat
     assert d.winners.find_one({"_id": f"{channel_id}:{day}"})["caption"] == "Legacy winner"
 
 
-def test_quiz_notification_with_image_and_catchy_text():
+def test_quiz_notification_with_image_and_catchy_text(monkeypatch, request):
     d = db()
-    os.environ["CHANNEL_ID"] = "@chan"
-    os.environ["MINI_APP_LINK"] = "https://t.me/bot/app"
+    monkeypatch.setenv("CHANNEL_ID", "@chan")
+    monkeypatch.setenv("MINI_APP_LINK", "https://t.me/bot/app")
+    channel_id = "-100quiznotify"
+    d.channels.insert_one({"_id": channel_id, "title": "Notify test", "username": "notifytest"})
+    request.addfinalizer(lambda: d.channels.delete_one({"_id": channel_id}))
     sent = {}
 
-    def fake_send_quiz_notification(caption, button_text, url, image_url=None):
-        sent.update(caption=caption, button_text=button_text, url=url, image_url=image_url)
+    def fake_send_quiz_notification(caption, button_text, url, image_url=None, chat_id=None):
+        sent.update(caption=caption, button_text=button_text, url=url, image_url=image_url, chat_id=chat_id)
         return {"message_id": 999}
 
-    telegram.send_quiz_notification = fake_send_quiz_notification
+    monkeypatch.setattr(telegram, "send_quiz_notification", fake_send_quiz_notification)
 
     quiz_doc = {
         "_id": "quiz_notify_test",
         "title": "Champions League Final Special",
+        "channel_id": channel_id,
         "questions": [
             {"id": "q1", "text": "Q1", "points": 25},
             {"id": "q2", "text": "Q2", "points": 25},
@@ -466,6 +606,7 @@ def test_quiz_notification_with_image_and_catchy_text():
     assert '<a href="https://t.me/bot/app">Powered By Footy Quiz</a>' in sent["caption"]
     assert sent["button_text"] == "Play now"
     assert sent["url"] == "https://t.me/bot/app?startapp=quiz_notify_test"
+    assert sent["chat_id"] == channel_id
 
 
 def test_quiz_expires_at_daily_leaderboard_reset(monkeypatch):
@@ -507,9 +648,12 @@ def test_quiz_expires_at_daily_leaderboard_reset(monkeypatch):
     assert c.post(f"/api/quizzes/{qid}/boost", headers=H(90)).status_code == 409
 
 
-def test_manual_winner_announcement_draft_and_post():
+def test_manual_winner_announcement_draft_and_post(request, monkeypatch):
     d = db()
     key = "2000-01-02"
+    user_ids = [77, 78, 79]
+    d.users.insert_many([{"_id": uid, "name": f"Winner {uid}"} for uid in user_ids])
+    request.addfinalizer(lambda: d.users.delete_many({"_id": {"$in": user_ids}}))
     for uid, name, points, elapsed in [
         (77, "Samuel Eto'o", 80, 61000),
         (78, "Second place", 70, 65000),
@@ -529,10 +673,10 @@ def test_manual_winner_announcement_draft_and_post():
         })
 
     sent = {}
-    os.environ["CHANNEL_ID"] = "@chan"
-    os.environ["MINI_APP_LINK"] = "https://t.me/bot/app"
-    telegram.profile_photo = lambda uid, url: None
-    telegram.send_photo = lambda png, cap, bt, url: sent.update(png=png, cap=cap)
+    monkeypatch.setenv("CHANNEL_ID", "@chan")
+    monkeypatch.setenv("MINI_APP_LINK", "https://t.me/bot/app")
+    monkeypatch.setattr(telegram, "profile_photo", lambda uid, url: None)
+    monkeypatch.setattr(telegram, "send_photo", lambda png, cap, bt, url, parse_mode="HTML", chat_id=None: sent.update(png=png, cap=cap, chat_id=chat_id))
 
     preview = c.get(f"/api/admin/winner-card?day={key}", headers=H(1))
     assert preview.status_code == 200

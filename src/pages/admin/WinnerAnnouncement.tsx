@@ -11,6 +11,7 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
   const [loading, setLoading] = useState(false)
   const [actionBusy, setActionBusy] = useState<'draft' | 'post' | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [confirming, setConfirming] = useState(false)
 
   const loadDays = useCallback(async () => {
     try {
@@ -70,8 +71,15 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
     setActionBusy('post')
     setMsg(null)
     try {
-      await api.admin.postWinnerCard(selectedDay, caption, channelId)
-      setMsg({ ok: true, text: 'Winner card and announcement posted to Telegram channel successfully!' })
+      const result = await api.admin.postWinnerCard(selectedDay, caption, channelId)
+      setConfirming(false)
+      const details = result.errors.map((error) => `Player ${error.user_id}: ${error.error}`).join(' ')
+      setMsg({
+        ok: result.failed === 0,
+        text: channelId
+          ? 'Winner card and announcement posted to Telegram channel successfully!'
+          : `Winner announcement sent to ${result.sent} of ${result.attempted} players${result.failed ? `; ${result.failed} deliveries failed` : ''}.${details ? ` Details: ${details}` : ''}`,
+      })
       loadCard(selectedDay)
       loadDays()
     } catch (e) {
@@ -90,7 +98,7 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
           <div>
             <div style={{ fontWeight: 600, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
               <Trophy size={18} style={{ color: 'var(--gold, #facc15)' }} />
-              <span>Select Concluded Day</span>
+              <span>{channelId ? 'Select Concluded Day' : 'Global League · Select Concluded Day'}</span>
             </div>
             <div className="small muted" style={{ marginTop: 2 }}>
               Choose a finished 24h leaderboard period to generate its winner card.
@@ -156,7 +164,7 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
           <div className="card stack">
             <div className="row between" style={{ alignItems: 'center' }}>
               <div>
-                <b style={{ fontSize: '1.05rem' }}>{data.channel_name ? `${data.channel_name} · ` : ''}{data.day_label}</b>
+                <b style={{ fontSize: '1.05rem' }}>{data.channel_name ? `${data.channel_name} · ` : !channelId ? 'Global League · ' : ''}{data.day_label}</b>
                 <div className="small muted">
                   {data.players} player{data.players !== 1 ? 's' : ''} participated
                 </div>
@@ -164,7 +172,7 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
               <div>
                 {data.status === 'sent' ? (
                   <span className="chip green" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <CheckCircle2 size={13} /> Posted to channel
+                    <CheckCircle2 size={13} /> {channelId ? 'Posted to channel' : data.delivery?.failed ? `Sent to ${data.delivery.sent}/${data.delivery.attempted}` : 'Sent to players'}
                   </span>
                 ) : data.status === 'draft' ? (
                   <span className="chip" style={{ background: 'rgba(234, 179, 8, 0.15)', color: '#facc15' }}>
@@ -225,7 +233,7 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
           {/* Caption text editor */}
           <div className="card stack">
             <label htmlFor="caption-editor">
-              <b>Channel Caption</b>
+              <b>{channelId ? 'Channel Caption' : 'Announcement Caption'}</b>
               <span className="small muted" style={{ marginLeft: 6 }}>
                 (Attached to photo post)
               </span>
@@ -240,10 +248,22 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
               style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.4 }}
             />
 
+            {!channelId && confirming && (
+              <div className="broadcast-confirm">
+                <b>Send this winner announcement to all registered players?</b>
+                <span className="small muted">This sends the winner card to each player's Telegram chat and cannot be undone.</span>
+                <div className="row">
+                  <button className="btn ghost grow" disabled={actionBusy !== null} onClick={() => setConfirming(false)}>Cancel</button>
+                  <button className="btn grow" disabled={actionBusy !== null} onClick={handlePostNow}>
+                    <Send size={15} /> {actionBusy === 'post' ? 'Sending…' : 'Confirm announcement'}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="row" style={{ gap: 10, marginTop: 10 }}>
               <button
                 className="btn ghost grow"
-                disabled={actionBusy !== null || data.status === 'sent'}
+                disabled={actionBusy !== null || data.status === 'sent' || confirming}
                 onClick={handleSaveDraft}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
               >
@@ -252,12 +272,12 @@ export default function WinnerAnnouncement({ channelId }: { channelId?: string }
               </button>
               <button
                 className="btn grow"
-                disabled={actionBusy !== null || data.status === 'sent'}
-                onClick={handlePostNow}
+                disabled={actionBusy !== null || data.status === 'sent' || confirming}
+                onClick={() => channelId ? handlePostNow() : setConfirming(true)}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
               >
                 <Send size={16} />
-                <span>{data.status === 'sent' ? 'Already posted' : actionBusy === 'post' ? 'Posting to Telegram…' : 'Post now'}</span>
+                <span>{data.status === 'sent' ? 'Already sent' : actionBusy === 'post' ? 'Posting to Telegram…' : channelId ? 'Post now' : 'Notify all players'}</span>
               </button>
             </div>
           </div>

@@ -662,6 +662,17 @@ textarea.input {
   border-radius: 20px;
 }
 
+.global-home-league-row,
+.global-leaderboard-row {
+  border-color: rgba(245, 158, 11, 0.3);
+  background: linear-gradient(110deg, var(--card), var(--gold-soft));
+}
+
+.global-home-league-row:hover,
+.global-leaderboard-row:hover {
+  border-color: var(--gold);
+}
+
 .home-league-name,
 .channel-leaderboard-row > .grow,
 .channel-row-copy {

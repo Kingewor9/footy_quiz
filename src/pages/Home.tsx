@@ -16,7 +16,7 @@ import ChannelMark from '../components/ChannelMark'
 import DiscoverChannelCard from '../components/DiscoverChannelCard'
 import useDiscoverChannels from '../hooks/useDiscoverChannels'
 import { api } from '../api'
-import type { Channel, Me, QuizSummary } from '../types'
+import type { Board, Channel, Me, QuizSummary } from '../types'
 
 export default function Home({
   me,
@@ -26,17 +26,19 @@ export default function Home({
 }: {
   me: Me
   onPlay: (id: string) => void
-  onLeaderboard: (channelId?: string) => void
+  onLeaderboard: (channelId?: string, global?: boolean) => void
   onDiscover: () => void
 }) {
   const [quizzes, setQuizzes] = useState<QuizSummary[] | null>(null)
   const [channels, setChannels] = useState<Channel[] | null>(null)
+  const [globalBoard, setGlobalBoard] = useState<Board | null>(null)
   const [err, setErr] = useState('')
   const { data: discover, error: discoverErr } = useDiscoverChannels()
 
   useEffect(() => {
     api.quizzes().then(setQuizzes).catch((e) => setErr(e.message))
     api.channels().then(setChannels).catch((e) => setErr(e.message))
+    api.globalLeaderboard().then(setGlobalBoard).catch((e) => setErr(e.message))
   }, [])
 
   const first = me.user.name.split(' ')[0]
@@ -97,9 +99,18 @@ export default function Home({
       </div>
 
       <div className="home-leagues-heading">
-        <div><h2>Your channel leagues</h2><p className="small muted">Today’s points and standings are separate for every channel.</p></div>
+        <div><h2>Your leagues</h2><p className="small muted">Global and channel standings are tracked separately.</p></div>
         <button className="link" onClick={() => onLeaderboard()}>All <ChevronRight size={15} /></button>
       </div>
+      <button className="home-league-row card global-home-league-row" onClick={() => onLeaderboard(undefined, true)}>
+        <span className="channel-icon" style={{ color: 'var(--gold, #facc15)' }}><Trophy size={19} /></span>
+        <span className="grow home-league-name">
+          <b>Global League</b>
+          <small>{globalBoard?.me ? `Rank #${globalBoard.me.rank} of ${globalBoard.players}` : globalBoard?.players ? `${globalBoard.players} players · play to join` : 'Play a global quiz to join'}</small>
+        </span>
+        <b className="home-league-score">{globalBoard?.me?.points ?? 0} <small>pts</small></b>
+        <ChevronRight size={17} className="muted" />
+      </button>
       {channels === null ? (
         <div className="card home-leagues-empty"><div className="spinner-ring sm" /><span className="small muted">Loading your channel leagues…</span></div>
       ) : channels.length === 0 ? (
@@ -179,6 +190,7 @@ export default function Home({
               {q.channel_name && (
                 <span className="fixture-meta-tag channel-quiz-tag">{q.channel_name}</span>
               )}
+              {!q.channel_id && <span className="fixture-meta-tag gold">Global League</span>}
               <span className="fixture-meta-tag gold">
                 <Award size={12} />
                 Up to {q.total_points} pts

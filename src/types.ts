@@ -104,6 +104,9 @@ export interface AdminQuiz {
   posted_at: string | null
   players: number
   notify_error: string | null
+  notify_attempted?: number
+  notify_sent?: number
+  notify_failed?: number
 }
 export interface ImportQuizSummary {
   id: string
@@ -143,6 +146,10 @@ export interface CreateOutcome {
   status: 'live' | 'draft'
   notified: boolean
   error: string | null
+  attempted?: number
+  sent?: number
+  failed?: number
+  errors?: { user_id: number; error: string }[]
 }
 export interface QuizPayload {
   title: string
@@ -194,6 +201,7 @@ export interface WinnerCardData {
   card_image?: string
   status: 'ready' | 'draft' | 'sent' | 'none'
   sent_at?: string | null
+  delivery?: { attempted: number; sent: number; failed: number } | null
   message?: string
 }
 

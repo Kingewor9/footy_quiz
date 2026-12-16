@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, BarChart3, RadioTower, Send, Trophy, Megaphone, Download } from 'lucide-react'
+import { ArrowLeft, BarChart3, RadioTower, Send, Trophy, Megaphone, Download, Globe2 } from 'lucide-react'
 import Analytics from './admin/Analytics'
 import BroadcastMessage from './admin/BroadcastMessage'
 import ImportedQuizzes from './admin/ImportedQuizzes'
@@ -18,23 +18,33 @@ export default function Admin({
   onBack?: () => void
 }) {
   const [view, setView] = useState<'send' | 'imported' | 'winners' | 'analytics'>('send')
-  const [platformView, setPlatformView] = useState<'analytics' | 'broadcast' | 'import-quizzes'>('analytics')
+  const [platformView, setPlatformView] = useState<'analytics' | 'broadcast' | 'import-quizzes' | 'global-quiz' | 'global-winners'>('analytics')
   if (!channelId) {
+    const titles = {
+      analytics: ['Game analytics', 'Platform-wide activity across connected channel leagues.'],
+      broadcast: ['Broadcast message', 'Send an update directly to registered Footy Quiz players.'],
+      'import-quizzes': ['Import quizzes', 'Create shared quizzes for connected channels to import into their leagues.'],
+      'global-quiz': ['Global quiz', 'Publish a quiz to every registered player and build the Global League standings.'],
+      'global-winners': ['Global winners', 'Review concluded Global League standings and announce winners to all players.'],
+    } as const
+    const [title, subtitle] = titles[platformView]
     return (
       <div className="page platform-admin-page">
         <div className="row" style={{ gap: 10, marginBottom: 8 }}>
-          {platformView === 'analytics' ? <BarChart3 size={20} /> : platformView === 'broadcast' ? <Megaphone size={20} /> : <Download size={20} />}
-          <h1 style={{ margin: 0 }}>{platformView === 'analytics' ? 'Game analytics' : platformView === 'broadcast' ? 'Broadcast message' : 'Import quizzes'}</h1>
+          {platformView === 'analytics' ? <BarChart3 size={20} /> : platformView === 'broadcast' ? <Megaphone size={20} /> : platformView === 'import-quizzes' ? <Download size={20} /> : platformView === 'global-quiz' ? <Globe2 size={20} /> : <Trophy size={20} />}
+          <h1 style={{ margin: 0 }}>{title}</h1>
         </div>
-        <p className="sub">{platformView === 'analytics' ? 'Platform-wide activity across connected channel leagues.' : platformView === 'broadcast' ? 'Send an update directly to registered Footy Quiz players.' : 'Create shared quizzes for connected channels to import into their leagues.'}</p>
+        <p className="sub">{subtitle}</p>
         {isPlatformAdmin ? (
           <>
             <div className="seg channel-admin-tabs platform-admin-tabs">
               <button className={platformView === 'analytics' ? 'on' : ''} onClick={() => setPlatformView('analytics')}><BarChart3 size={14} /> Analytics</button>
+              <button className={platformView === 'global-quiz' ? 'on' : ''} onClick={() => setPlatformView('global-quiz')}><Globe2 size={14} /> Global quiz</button>
+              <button className={platformView === 'global-winners' ? 'on' : ''} onClick={() => setPlatformView('global-winners')}><Trophy size={14} /> Global winners</button>
               <button className={platformView === 'broadcast' ? 'on' : ''} onClick={() => setPlatformView('broadcast')}><Megaphone size={14} /> Broadcast</button>
               <button className={platformView === 'import-quizzes' ? 'on' : ''} onClick={() => setPlatformView('import-quizzes')}><Download size={14} /> Import quizzes</button>
             </div>
-            {platformView === 'analytics' ? <Analytics /> : platformView === 'broadcast' ? <BroadcastMessage /> : <SendQuiz importLibrary />}
+            {platformView === 'analytics' ? <Analytics /> : platformView === 'broadcast' ? <BroadcastMessage /> : platformView === 'import-quizzes' ? <SendQuiz importLibrary /> : platformView === 'global-quiz' ? <SendQuiz /> : <WinnerAnnouncement />}
           </>
         ) : <div className="notice err">Admin tools are available to the game administrator only.</div>}
       </div>

@@ -53,27 +53,36 @@ function MoveIndicator({ r }: { r: BoardRow }) {
   )
 }
 
-export default function Leaderboard({ myId, initialChannelId }: { myId: number; initialChannelId?: string | null }) {
+export default function Leaderboard({ myId, initialChannelId, initialGlobal = false }: { myId: number; initialChannelId?: string | null; initialGlobal?: boolean }) {
   const [board, setBoard] = useState<Board | null>(null)
+  const [globalBoard, setGlobalBoard] = useState<Board | null>(null)
   const [channels, setChannels] = useState<Channel[] | null>(null)
   const [activeChannel, setActiveChannel] = useState<string | null>(initialChannelId ?? null)
+  const [showGlobal, setShowGlobal] = useState(initialGlobal)
   const [err, setErr] = useState('')
   const left = useCountdown(board?.resets_at)
+  const boardOpen = Boolean(showGlobal || activeChannel)
 
   useEffect(() => {
     api.channels().then((items) => {
       setChannels(items)
       if (initialChannelId && items.some((c) => c.id === initialChannelId)) setActiveChannel(initialChannelId)
     }).catch((e) => setErr(e.message))
+    api.globalLeaderboard().then(setGlobalBoard).catch((e) => setErr(e.message))
   }, [initialChannelId])
 
   useEffect(() => {
+    if (showGlobal) {
+      setBoard(null)
+      api.globalLeaderboard().then(setBoard).catch((e) => setErr(e.message))
+      return
+    }
     if (!activeChannel) {
       setBoard(null)
       return
     }
     api.channelLeaderboard(activeChannel).then(setBoard).catch((e) => setErr(e.message))
-  }, [activeChannel])
+  }, [activeChannel, showGlobal])
 
   const top3 = board?.rows.slice(0, 3) || []
 
@@ -81,11 +90,11 @@ export default function Leaderboard({ myId, initialChannelId }: { myId: number; 
     <div className="page leaderboard-page">
       <div className="lb-header">
         <div>
-          {activeChannel && <button className="link channel-back" onClick={() => { setActiveChannel(null); setBoard(null) }}>‹ All channels</button>}
-          <h1>{activeChannel ? `${board?.channel?.title || channels?.find((c) => c.id === activeChannel)?.title || 'Channel'} Leaderboard` : 'Your leaderboards'}</h1>
-          <p className="sub">{activeChannel ? 'Ties are settled by total match completion time.' : 'Choose a channel to see its daily standings.'}</p>
+          {boardOpen && <button className="link channel-back" onClick={() => { setActiveChannel(null); setShowGlobal(false); setBoard(null) }}>‹ All leagues</button>}
+          <h1>{showGlobal ? 'Global League' : activeChannel ? `${board?.channel?.title || channels?.find((c) => c.id === activeChannel)?.title || 'Channel'} Leaderboard` : 'Your leaderboards'}</h1>
+          <p className="sub">{showGlobal ? 'Every global quiz adds points to one shared daily leaderboard.' : activeChannel ? 'Ties are settled by total match completion time.' : 'Choose a league to see its daily standings.'}</p>
         </div>
-        {activeChannel && left && (
+        {boardOpen && left && (
           <div className="reset-countdown-pill">
             <Clock size={13} />
             <span>Resets in <b>{left}</b></span>
@@ -95,15 +104,26 @@ export default function Leaderboard({ myId, initialChannelId }: { myId: number; 
 
       {err && <div className="notice err">{err}</div>}
 
-      {!activeChannel && channels === null && <div className="empty"><div className="spinner-ring sm" />Loading your channel leagues…</div>}
-      {!activeChannel && channels?.length === 0 && (
+      {!boardOpen && channels === null && <div className="empty"><div className="spinner-ring sm" />Loading your leagues…</div>}
+      {!boardOpen && channels?.length === 0 && (
         <div className="empty empty-state-box">
           <Trophy size={30} className="muted" />
-          <p>No channel leaderboard yet</p>
-          <span className="small muted">Play a quiz from a channel and your league will appear here.</span>
+          <p>No channel leaderboards yet</p>
+          <span className="small muted">Play a quiz from a channel and its league will appear here.</span>
         </div>
       )}
-      {!activeChannel && channels?.map((channel) => (
+      {!boardOpen && globalBoard && (
+        <button className="channel-leaderboard-row card global-leaderboard-row" onClick={() => { setErr(''); setShowGlobal(true); setBoard(null) }}>
+          <span className="channel-icon" style={{ color: 'var(--gold, #facc15)' }}><Trophy size={19} /></span>
+          <span className="grow">
+            <b>Global League</b>
+            <small>{globalBoard.me ? `Your rank #${globalBoard.me.rank} · ${globalBoard.players} players` : `${globalBoard.players} players today`}</small>
+          </span>
+          <span className="channel-board-points"><b>{globalBoard.me?.points ?? 0}</b><small>pts</small></span>
+          <ChevronRight size={19} className="muted" />
+        </button>
+      )}
+      {!boardOpen && channels?.map((channel) => (
         <button className="channel-leaderboard-row card" key={channel.id} onClick={() => { setErr(''); setActiveChannel(channel.id) }}>
           <ChannelMark channel={channel} />
           <span className="grow">
@@ -115,10 +135,10 @@ export default function Leaderboard({ myId, initialChannelId }: { myId: number; 
         </button>
       ))}
 
-      {activeChannel && !board && !err && <div className="empty"><div className="spinner-ring sm" />Loading standings…</div>}
+      {boardOpen && !board && !err && <div className="empty"><div className="spinner-ring sm" />Loading standings…</div>}
 
       {/* Top 3 Podium (shown when at least 2 players are on the board) */}
-      {activeChannel && top3.length >= 2 && (
+      {boardOpen && top3.length >= 2 && (
         <div className="podium-card card">
           <div className="podium-header">
             <Crown size={15} className="podium-crown-icon" />
@@ -169,16 +189,16 @@ export default function Leaderboard({ myId, initialChannelId }: { myId: number; 
       )}
 
       {/* Empty State */}
-      {activeChannel && board && board.rows.length === 0 && (
+      {boardOpen && board && board.rows.length === 0 && (
         <div className="empty empty-state-box">
           <Trophy size={32} className="muted" style={{ marginBottom: 10 }} />
           <p>Nobody has played yet today.</p>
-          <span className="small muted">Take a quiz now to claim the #1 spot on the table!</span>
+          <span className="small muted">Play a global quiz now to claim the #1 spot on the table!</span>
         </div>
       )}
 
       {/* Players List */}
-      {activeChannel && <div className="lb-list">
+      {boardOpen && <div className="lb-list">
         {board?.rows.map((r) => {
           const isMe = r.user_id === myId
           const isTop3 = r.rank <= 3

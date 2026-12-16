@@ -206,9 +206,23 @@ def send_photo(png: bytes, caption: str, button_text: str, url: str, parse_mode:
     return _check(httpx.post(_url("sendPhoto"), data=data, files=files, timeout=30))
 
 
-def send_quiz_notification(caption: str, button_text: str, url: str, image_url: Optional[str] = None, chat_id: Optional[str] = None) -> dict:
+def send_quiz_notification(
+    caption: str,
+    button_text: str,
+    url: str,
+    image_url: Optional[str] = None,
+    chat_id: Optional[str] = None,
+    prefer_direct_image: bool = False,
+) -> dict:
     img = (image_url or config.quiz_notification_image_url()).strip()
     if img:
+        if prefer_direct_image:
+            try:
+                return send_photo_url(img, caption, button_text, url, parse_mode="HTML", chat_id=chat_id)
+            except Exception as e:
+                logger.warning("Telegram sendPhoto with URL failed: %s", e)
+                return send_message(caption, button_text, url, parse_mode="HTML", chat_id=chat_id)
+
         # 1. Try downloading real image bytes (handles ibb.co viewer pages and direct URLs)
         img_data = fetch_image_bytes(img)
         if img_data:

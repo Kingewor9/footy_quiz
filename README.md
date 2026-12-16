@@ -1,7 +1,9 @@
 # Footy Quiz (Telegram mini app)
 
 Channel administrators connect public Telegram channels, create and manually post quizzes, and manage
-separate daily leaderboards and winner cards for each channel. Daily standings reset at midnight.
+separate daily leaderboards and winner cards for each channel. Platform administrators can also publish
+global quizzes to registered players, with a separate Global League leaderboard and winner announcements.
+Daily standings reset at midnight.
 
 **Stack:** React + TypeScript (Vite) frontend, Python FastAPI backend in `api/`, MongoDB. Frontend and
 backend deploy together to Vercel as one project.
@@ -24,6 +26,9 @@ tests/              backend tests (pytest, in-memory Mongo)
   by the server in whole seconds and only breaks ties.
 - **Several quizzes a day** add up on that channel's leaderboard. The day runs 00:00-23:59 in `APP_TZ`;
   the home page also totals points across all channel quizzes for the day.
+- **Global quizzes** are created from **Admin → Global quiz** and announced by private Telegram message
+  to registered app users. Their scores add up on the separate **Global League** leaderboard and never
+  change a channel's standings.
 - Leaderboard arrows show how many places the most recent quiz moved a player (green up, red down, dash = no
   change or first quiz of the day).
 - Quizzes posted today stay playable until the next leaderboard reset at midnight in `APP_TZ`, then close.
@@ -33,9 +38,13 @@ tests/              backend tests (pytest, in-memory Mongo)
   Connecting the channel configured by the legacy `CHANNEL_ID` setting attaches its existing quizzes,
   attempts and saved winner cards to that channel league.
 - **Draft quizzes:** save quizzes as drafts and post them manually from **Channels → your channel → Quizzes**.
+- **Global winner announcements:** after a Global League day concludes, open **Admin → Global winners**
+  to review the standings, edit or save the winner card, and send it to registered players.
 - **Winner cards:** after a leaderboard day concludes, open **Channels → your channel → Winner card** to
   review its top three, preview the 1080x1080 winner image, edit the caption, save it as a draft, or post it.
   Leaderboard attempts remain stored by day, so previous standings are available after the daily reset.
+- Telegram only allows the bot to message players who have opened a private chat with it. Global quiz and
+  winner announcements report delivery totals when some registered users cannot be reached.
 - Quiz and winner-card Telegram posts include a **Powered By Footy Quiz** watermark. Platform-wide analytics,
   including connected channel counts, remain restricted to `ADMIN_IDS`.
 
@@ -47,7 +56,7 @@ tests/              backend tests (pytest, in-memory Mongo)
    (for example `play`). Your direct link is `https://t.me/<bot_username>/<short_name>` and goes in `MINI_APP_LINK`.
 4. Get the game owner's numeric Telegram id (for example from @userinfobot) and put it in `ADMIN_IDS`.
    Channel admins connect their channels from the app's **Channels** page; only `ADMIN_IDS` can view
-   platform-wide analytics.
+   platform-wide analytics and create global quizzes.
 
 ## 2. Deploy to Vercel
 

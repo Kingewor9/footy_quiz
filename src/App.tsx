@@ -16,6 +16,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [selectedChannel, setSelectedChannel] = useState<Channel | null>(null)
   const [leaderboardChannel, setLeaderboardChannel] = useState<string | null>(null)
+  const [leaderboardGlobal, setLeaderboardGlobal] = useState(false)
   // A channel post opens the app with ?startapp=<quizId>, which jumps straight into that quiz.
   const [playId, setPlayId] = useState<string | null>(startParam ?? null)
 
@@ -42,9 +43,9 @@ export default function App() {
 
   return (
     <>
-      {tab === 'home' && <Home me={me} onPlay={setPlayId} onDiscover={() => setTab('discover')} onLeaderboard={(channelId) => { setLeaderboardChannel(channelId ?? null); setTab('leaderboard') }} />}
+      {tab === 'home' && <Home me={me} onPlay={setPlayId} onDiscover={() => setTab('discover')} onLeaderboard={(channelId, global) => { setLeaderboardChannel(channelId ?? null); setLeaderboardGlobal(Boolean(global)); setTab('leaderboard') }} />}
       {tab === 'discover' && <Discover />}
-      {tab === 'leaderboard' && <Leaderboard key={leaderboardChannel ?? 'all-leagues'} myId={me.user.id} initialChannelId={leaderboardChannel} />}
+      {tab === 'leaderboard' && <Leaderboard key={leaderboardGlobal ? 'global-league' : leaderboardChannel ?? 'all-leagues'} myId={me.user.id} initialChannelId={leaderboardChannel} initialGlobal={leaderboardGlobal} />}
       {tab === 'channels' && (selectedChannel
         ? <Admin channelId={selectedChannel.id} channelName={selectedChannel.title} isPlatformAdmin={me.is_admin} onBack={() => setSelectedChannel(null)} />
         : <Channels onManage={setSelectedChannel} />)}
@@ -53,6 +54,7 @@ export default function App() {
         setTab(t)
         if (t !== 'channels') setSelectedChannel(null)
         if (t !== 'leaderboard') setLeaderboardChannel(null)
+        if (t !== 'leaderboard') setLeaderboardGlobal(false)
         if (t === 'home') loadMe()
       }} isAdmin={me.is_admin} />
     </>

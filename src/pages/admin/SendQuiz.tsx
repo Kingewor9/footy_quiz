@@ -94,6 +94,7 @@ function QuestionEditor({ n, d, onChange, onRemove, canRemove }: { n: number; d:
 }
 
 export default function SendQuiz({ channelId, importLibrary = false }: { channelId?: string; importLibrary?: boolean }) {
+  const isGlobal = !channelId && !importLibrary
   const [title, setTitle] = useState('')
   const [maxSeconds, setMaxSeconds] = useState(60)
   const [mode, setMode] = useState<'live' | 'draft'>('live')
@@ -119,9 +120,15 @@ export default function SendQuiz({ channelId, importLibrary = false }: { channel
     try {
       const res = await api.admin.publish(id)
       if (res.notified) {
-        setMsg({ ok: true, text: 'Quiz is live and announced on the channel!' })
+        const details = res.errors?.map((error) => `Player ${error.user_id}: ${error.error}`).join(' ')
+        setMsg({
+          ok: !res.failed,
+          text: isGlobal
+            ? `Quiz is live; ${res.sent ?? 0} of ${res.attempted ?? 0} players were notified.${res.error ? ` ${res.error}` : ''}${details ? ` Details: ${details}` : ''}`
+            : 'Quiz is live and announced on the channel!',
+        })
       } else {
-        setMsg({ ok: false, text: `Quiz is live, but channel post failed: ${res.error}` })
+        setMsg({ ok: false, text: `Quiz is live, but notification failed: ${res.error}` })
       }
       loadRecent()
     } catch (e) {
@@ -158,7 +165,15 @@ export default function SendQuiz({ channelId, importLibrary = false }: { channel
         questions: qs.map(toPayload),
       })
       if (r.status === 'draft') setMsg({ ok: true, text: 'Quiz saved as draft. You can post it anytime below.' })
-      else if (r.notified) setMsg({ ok: true, text: 'Quiz is live and posted in the channel.' })
+      else if (isGlobal) {
+        const details = r.errors?.map((error) => `Player ${error.user_id}: ${error.error}`).join(' ')
+        setMsg({
+          ok: r.notified && !r.failed,
+          text: r.notified
+            ? `Global quiz is live; ${r.sent ?? 0} of ${r.attempted ?? 0} players were notified.${r.error ? ` ${r.error}` : ''}${details ? ` Details: ${details}` : ''}`
+            : `Global quiz is live, but notification failed: ${r.error}`,
+        })
+      } else if (r.notified) setMsg({ ok: true, text: 'Quiz is live and posted in the channel.' })
       else setMsg({ ok: false, text: `Quiz is live, but the channel post failed: ${r.error}` })
       setTitle('')
       setMaxSeconds(60)
@@ -179,6 +194,12 @@ export default function SendQuiz({ channelId, importLibrary = false }: { channel
           <div className="import-library-intro">
             <b>Build once, share across leagues.</b>
             <span className="small muted">Saved quizzes become available to every connected channel. Channel admins can import and post a copy to their own league.</span>
+          </div>
+        )}
+        {isGlobal && (
+          <div className="import-library-intro">
+            <b>One quiz. One worldwide leaderboard.</b>
+            <span className="small muted">Publishing sends a private Telegram notification to every registered player. Their scores count only toward the Global League.</span>
           </div>
         )}
         <div className="field">
@@ -257,7 +278,13 @@ export default function SendQuiz({ channelId, importLibrary = false }: { channel
                       : `${q.players} player${q.players !== 1 ? 's' : ''}`}
                   {' · '}{q.max_seconds}s limit{q.status !== 'draft' ? ' · closes at daily reset' : ''}
                 </div>
-                {q.notify_error && <div className="small" style={{ color: 'var(--red)', marginTop: 2 }}>Not posted: {q.notify_error}</div>}
+                {isGlobal && q.notify_attempted !== undefined && q.notify_attempted > 0 && (
+                  <div className="small muted" style={{ marginTop: 2 }}>
+                    Notified {q.notify_sent ?? 0} of {q.notify_attempted} players
+                    {q.notify_failed ? ` · ${q.notify_failed} failed` : ''}
+                  </div>
+                )}
+                {q.notify_error && <div className="small" style={{ color: 'var(--red)', marginTop: 2 }}>{isGlobal ? 'Notification issue' : 'Not posted'}: {q.notify_error}</div>}
               </div>
               {q.status === 'draft' || q.status === 'scheduled' ? (
                 <div className="row" style={{ gap: 8, alignItems: 'center' }}>
@@ -267,7 +294,7 @@ export default function SendQuiz({ channelId, importLibrary = false }: { channel
                     onClick={() => handlePublish(q.id)}
                     style={{ minWidth: 80, padding: '6px 12px' }}
                   >
-                    {publishingId === q.id ? 'Posting…' : 'Post now'}
+                    {publishingId === q.id ? 'Sending…' : isGlobal ? 'Send now' : 'Post now'}
                   </button>
                   <button className="link" onClick={() => api.admin.cancel(q.id).then(loadRecent)}>
                     Delete

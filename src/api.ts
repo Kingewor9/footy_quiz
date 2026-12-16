@@ -41,6 +41,7 @@ export const api = {
   result: (id: string) => req<QuizResult>(`/quizzes/${id}/result`),
   boost: (id: string) => post<QuizResult>(`/quizzes/${id}/boost`),
   leaderboard: () => req<Board>('/leaderboard'),
+  globalLeaderboard: () => req<Board>('/global/leaderboard'),
   channels: () => req<Channel[]>('/channels'),
   discoverChannels: () => req<DiscoverChannels>('/discover/channels'),
   channelLeaderboard: (id: string) => req<Board>(`/channels/${encodeURIComponent(id)}/leaderboard`),
@@ -67,7 +68,7 @@ export const api = {
       return req<WinnerCardData>(`/admin/winner-card${params.size ? `?${params}` : ''}`)
     },
     saveWinnerDraft: (day: string, caption?: string, channelId?: string) => post<{ ok: boolean; day: string; status: string }>('/admin/winner-card/save-draft', { day, caption, channel_id: channelId }),
-    postWinnerCard: (day: string, caption?: string, channelId?: string) => post<{ ok: boolean; day: string; status: string; sent_at?: string }>('/admin/winner-card/post', { day, caption, channel_id: channelId }),
+    postWinnerCard: (day: string, caption?: string, channelId?: string) => post<{ ok: boolean; day: string; status: string; sent_at?: string; attempted: number; sent: number; failed: number; errors: { user_id: number; error: string }[] }>('/admin/winner-card/post', { day, caption, channel_id: channelId }),
   },
 }
 

@@ -37,13 +37,15 @@ def standings(attempts: list) -> list:
     return rows
 
 
-def board_for_day(db, key: str, channel_id: Optional[str] = None) -> list:
+def board_for_day(db, key: str, channel_id: Optional[str] = None, global_only: bool = False) -> list:
     """Standings for a day, with movement caused by the most recently played quiz.
 
     up/down = places gained/lost by the latest quiz, same = unchanged, new = first quiz of the day.
     """
     query = {"day_key": key, "submitted_at": {"$ne": None}}
-    if channel_id is not None:
+    if global_only:
+        query["channel_id"] = None
+    elif channel_id is not None:
         query["channel_id"] = channel_id
     atts = list(db.attempts.find(query))
     rows = standings(atts)

@@ -57,7 +57,7 @@ def get_live_quiz(d, qid: str) -> dict:
 
 def result_payload(d, quiz: dict, attempt: dict) -> dict:
     channel_id = quiz.get("channel_id")
-    rows = board_for_day(d, attempt["day_key"], channel_id)
+    rows = board_for_day(d, attempt["day_key"], channel_id, global_only=channel_id is None)
     mine = next((r for r in rows if r["user_id"] == attempt["user_id"]), None)
     return {
         "quiz_id": quiz["_id"],
@@ -249,6 +249,23 @@ def leaderboard(day: Optional[str] = Query(None), user: dict = Depends(current_u
     n = now()
     key = day or day_key(n)
     rows = board_for_day(d, key)
+    mine = next((r for r in rows if r["user_id"] == user["id"]), None)
+    return {
+        "day": key,
+        "is_today": key == day_key(n),
+        "resets_at": iso(next_reset(n)),
+        "rows": rows[:100],
+        "me": mine,
+        "players": len(rows),
+    }
+
+
+@router.get("/global/leaderboard")
+def global_leaderboard(day: Optional[str] = Query(None), user: dict = Depends(current_user)):
+    d = db()
+    n = now()
+    key = day or day_key(n)
+    rows = board_for_day(d, key, global_only=True)
     mine = next((r for r in rows if r["user_id"] == user["id"]), None)
     return {
         "day": key,
@@ -624,7 +641,7 @@ def admin_quizzes(channel_id: Optional[str] = Query(None), user: dict = Depends(
     else:
         if not user["is_admin"]:
             raise HTTPException(403, "Admins only.")
-        query = {"status": {"$ne": "cancelled"}}
+        query = {"channel_id": None, "status": {"$ne": "cancelled"}}
     out = []
     for q in d.quizzes.find(query).sort("created_at", -1).limit(20):
         out.append(
@@ -637,6 +654,9 @@ def admin_quizzes(channel_id: Optional[str] = Query(None), user: dict = Depends(
                 "posted_at": iso(q.get("posted_at")),
                 "players": d.attempts.count_documents({"quiz_id": q["_id"], "submitted_at": {"$ne": None}}),
                 "notify_error": q.get("notify_error"),
+                "notify_attempted": q.get("notify_attempted", 0),
+                "notify_sent": q.get("notify_sent", 0),
+                "notify_failed": q.get("notify_failed", 0),
             }
         )
     return out
@@ -755,11 +775,12 @@ def concluded_day_label(day: str) -> str:
     return parsed_day.strftime("%A, %d %B %Y")
 
 
-def make_winner_caption(w: dict, rows: list, label: str) -> str:
+def make_winner_caption(w: dict, rows: list, label: str, league: Optional[str] = None) -> str:
     medals = ["2nd", "3rd"]
     runners = "".join(f"\n{medals[i]}: {r['name']} ({r['points']} pts)" for i, r in enumerate(rows[1:3]))
+    heading = f"{league} champion" if league else "Quiz champion"
     return (
-        f"Quiz champion for {label}\n\n"
+        f"{heading} for {label}\n\n"
         f"{w['name']} won with {w['points']} points in {fmt_time(w['time_ms'])}.{runners}\n\n"
         f"A fresh leaderboard is open now. Come and take the top spot.\n\n"
         f"Powered By Footy Quiz"
@@ -798,8 +819,7 @@ def admin_winner_days(channel_id: Optional[str] = Query(None), user: dict = Depe
         record_id = f"{prefix}{k}"
         rec = d.winners.find_one({"_id": record_id})
         query = {"day_key": k, "submitted_at": {"$ne": None}}
-        if channel:
-            query["channel_id"] = channel["_id"]
+        query["channel_id"] = channel["_id"] if channel else None
         count = d.attempts.count_documents(query)
         status = rec.get("status") if rec and rec.get("status") in ("sent", "draft") else ("unsent" if count > 0 else "no_plays")
         days.append({
@@ -819,7 +839,7 @@ def admin_winner_card(day: Optional[str] = Query(None), channel_id: Optional[str
     target_day = day or day_key(now() - timedelta(days=1))
     label = concluded_day_label(target_day)
 
-    rows = board_for_day(d, target_day, channel["_id"] if channel else None)
+    rows = board_for_day(d, target_day, channel["_id"] if channel else None, global_only=channel is None)
     record_id = f"{prefix}{target_day}"
     existing = d.winners.find_one({"_id": record_id})
     status = existing.get("status") if existing else "ready"
@@ -846,12 +866,13 @@ def admin_winner_card(day: Optional[str] = Query(None), channel_id: Optional[str
     w = rows[0]
     second = rows[1] if len(rows) > 1 else None
     third = rows[2] if len(rows) > 2 else None
-    default_caption = make_winner_caption(w, rows, label)
+    league = "Global League" if channel is None else None
+    default_caption = make_winner_caption(w, rows, label, league)
     caption = (existing.get("caption") if existing and existing.get("caption") else default_caption)
 
     # Generate the winner card PNG and base64 preview
     photo = telegram.profile_photo(w["user_id"], w.get("photo_url"))
-    card_channel = channel.get("username") if channel else config.env("CHANNEL_HANDLE")
+    card_channel = channel.get("username") if channel else "GLOBAL LEAGUE"
     png = build_card(w["name"], w["points"], w["time_ms"], label, photo, card_channel)
     b64_img = f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
 
@@ -868,6 +889,11 @@ def admin_winner_card(day: Optional[str] = Query(None), channel_id: Optional[str
         "card_image": b64_img,
         "status": status,
         "sent_at": iso(sent_at),
+        "delivery": {
+            "attempted": existing.get("attempted", 0),
+            "sent": existing.get("sent_count", 0),
+            "failed": existing.get("failed_count", 0),
+        } if existing and existing.get("attempted") is not None else None,
     }
 
 
@@ -876,14 +902,15 @@ def admin_save_winner_draft(body: WinnerCardActionIn, user: dict = Depends(curre
     d = db()
     channel, prefix = winner_scope(d, user, body.channel_id)
     label = concluded_day_label(body.day)
-    rows = board_for_day(d, body.day, channel["_id"] if channel else None)
+    rows = board_for_day(d, body.day, channel["_id"] if channel else None, global_only=channel is None)
     if not rows:
         raise HTTPException(400, f"No attempts recorded for {body.day}.")
     record_id = f"{prefix}{body.day}"
     existing = d.winners.find_one({"_id": record_id})
     if existing and existing.get("status") in ("sent", "posting"):
         raise HTTPException(409, "This winner announcement has already been posted or is being posted.")
-    caption = body.caption.strip() if body.caption else make_winner_caption(rows[0], rows, label)
+    league = "Global League" if channel is None else None
+    caption = body.caption.strip() if body.caption else make_winner_caption(rows[0], rows, label, league)
     d.winners.update_one(
         {"_id": record_id},
         {
@@ -907,16 +934,19 @@ def admin_post_winner_card(body: WinnerCardActionIn, user: dict = Depends(curren
     d = db()
     channel, prefix = winner_scope(d, user, body.channel_id)
     label = concluded_day_label(body.day)
-    rows = board_for_day(d, body.day, channel["_id"] if channel else None)
+    rows = board_for_day(d, body.day, channel["_id"] if channel else None, global_only=channel is None)
     if not rows:
         raise HTTPException(400, f"No attempts recorded for {body.day}.")
-    if (channel and not config.bot_token()) or (not channel and not telegram.configured()):
-        raise HTTPException(400, "Telegram bot is not configured (check BOT_TOKEN and CHANNEL_ID).")
+    if (channel and not config.bot_token()) or (
+        not channel and (not config.bot_token() or not config.mini_app_link())
+    ):
+        raise HTTPException(400, "Telegram bot or MINI_APP_LINK is not configured.")
 
     w = rows[0]
-    caption = add_notification_watermark(body.caption.strip() if body.caption else make_winner_caption(w, rows, label))
+    league = "Global League" if channel is None else None
+    caption = add_notification_watermark(body.caption.strip() if body.caption else make_winner_caption(w, rows, label, league))
     photo = telegram.profile_photo(w["user_id"], w.get("photo_url"))
-    card_channel = channel.get("username") if channel else config.env("CHANNEL_HANDLE")
+    card_channel = channel.get("username") if channel else "GLOBAL LEAGUE"
     png = build_card(w["name"], w["points"], w["time_ms"], label, photo, card_channel)
     record_id = f"{prefix}{body.day}"
 
@@ -932,11 +962,38 @@ def admin_post_winner_card(body: WinnerCardActionIn, user: dict = Depends(curren
     if not claim.modified_count:
         raise HTTPException(409, "This winner announcement has already been posted or is being posted.")
 
+    attempted = sent = 0
+    errors = []
     try:
         if channel:
             telegram.send_photo(png, caption, "Play today's quiz", config.mini_app_link() or "https://t.me", chat_id=channel["_id"])
+            attempted = sent = 1
         else:
-            telegram.send_photo(png, caption, "Play today's quiz", config.mini_app_link() or "https://t.me")
+            recipients = [
+                recipient["_id"]
+                for recipient in d.users.find({}, {"_id": 1})
+                if isinstance(recipient.get("_id"), int)
+            ]
+            attempted = len(recipients)
+            for recipient_id in recipients:
+                try:
+                    telegram.send_photo(
+                        png,
+                        caption,
+                        "Play today's quiz",
+                        config.mini_app_link(),
+                        chat_id=str(recipient_id),
+                    )
+                    sent += 1
+                except Exception as e:
+                    if len(errors) < 5:
+                        errors.append({"user_id": recipient_id, "error": str(e)[:240]})
+            if sent == 0:
+                raise RuntimeError(
+                    "No registered users received the announcement."
+                    if attempted == 0
+                    else f"Winner announcement could not be delivered to any of {attempted} users."
+                )
     except Exception as e:
         d.winners.update_one(
             {"_id": record_id, "status": "posting"},
@@ -956,13 +1013,25 @@ def admin_post_winner_card(body: WinnerCardActionIn, user: dict = Depends(curren
                 "winner_id": w["user_id"],
                 "sent_at": sent_time,
                 "last_error": None,
+                "attempted": attempted,
+                "sent_count": sent,
+                "failed_count": attempted - sent,
                 "updated_at": sent_time,
             },
             "$setOnInsert": {"created_at": sent_time},
         },
         upsert=True,
     )
-    return {"ok": True, "day": body.day, "status": "sent", "sent_at": iso(sent_time)}
+    return {
+        "ok": True,
+        "day": body.day,
+        "status": "sent",
+        "sent_at": iso(sent_time),
+        "attempted": attempted,
+        "sent": sent,
+        "failed": attempted - sent,
+        "errors": errors,
+    }
 
 
 app.include_router(router)
